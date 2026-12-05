@@ -26,7 +26,9 @@ def analyze(df):
     z=StandardScaler().fit_transform(x[cols]); p=PCA(n_components=2); xy=p.fit_transform(z)
     # orient axes deterministically: largest absolute loading is positive
     for i in range(2):
-        j=np.argmax(abs(p.components_[i])); sign=1 if p.components_[i,j]>=0 else -1; p.components_[i]*=sign; xy[:,i]*=sign
+        j=np.argmax(abs(p.components_[i]))
+        if cols==FEATURES: j=cols.index('Stores' if i==0 else 'Broad merchandise')
+        sign=1 if p.components_[i,j]>=0 else -1; p.components_[i]*=sign; xy[:,i]*=sign
     scores={}; labels={}; unique=len(np.unique(z,axis=0))
     for k in range(2,min(5,len(df)-1,unique)+1):
         lab=KMeans(n_clusters=k,random_state=42,n_init=30).fit_predict(z)
@@ -38,20 +40,36 @@ def analyze(df):
     return out,load,p.explained_variance_ratio_,scores,k
 
 def plot(out,var):
-    fig,ax=plt.subplots(figsize=(8,4.7));
-    for g,part in out.groupby('Group'):
-        ax.scatter(part.PC1,part.PC2,s=105,label=f'Group {g}',edgecolor='white',linewidth=1.2)
-    for (x,y),part in out.groupby(['PC1','PC2']):
-        ax.annotate(' / '.join(part.Competitor),(x,y),xytext=(7,7),textcoords='offset points',fontsize=9)
-    ax.axhline(0,color='0.8',lw=.8); ax.axvline(0,color='0.8',lw=.8); ax.margins(x=.32,y=.25); ax.set_xlabel(f'PC1 ({var[0]:.1%} variance)'); ax.set_ylabel(f'PC2 ({var[1]:.1%} variance)'); ax.legend(loc='best'); ax.set_title('Strategic groups | standardized capability profiles'); fig.tight_layout(); return fig
+    fig,ax=plt.subplots(figsize=(9,5))
+    points=out.assign(x=out.PC1.round(8),y=out.PC2.round(8))
+    for g,part in points.groupby('Group'):
+        ax.scatter(part.x,part.y,s=105,label=f'Group {g}',edgecolor='white',linewidth=1.2)
+    for (x,y),part in points.groupby(['x','y']):
+        names=' / '.join(part.Competitor)
+        # Alternate label height for nearby points along the horizontal axis.
+        below=(names=='Epic Games Store')
+        ax.annotate(names,(x,y),xytext=(0,-13 if below else 10),
+                    textcoords='offset points',ha='center',
+                    va='top' if below else 'bottom',fontsize=9)
+    ax.axhline(0,color='0.8',lw=.8)
+    ax.axvline(0,color='0.8',lw=.8)
+    ax.margins(x=.25,y=.30)
+    ax.set_xlabel(f'PC1 ({var[0]:.1%} variance)')
+    ax.set_ylabel(f'PC2 ({var[1]:.1%} variance)')
+    ax.legend(loc='upper left')
+    ax.set_title('Strategic groups | standardized capability profiles')
+    fig.tight_layout()
+    return fig
 
 
 def main():
     import streamlit as st
     st.set_page_config(page_title='Competitor Mapping Tool',layout='wide'); st.title('Competitor Mapping Tool'); st.caption('GameStop case | PCA + k-means | sourced capability profiles')
     st.write('Edit the example or upload a CSV for another industry. Include Competitor, Sources, and at least five numeric attribute columns. Research attributes and paste source URLs; the tool computes the map, not live web research.')
+    st.caption('GameStop example: 1 = capability identified; 0 = capability not identified in the research. These are presence indicators, not measures of quality or scale. Other uploaded datasets may use numeric measures.')
+    st.info('The analysis runs automatically when you edit the table or upload a CSV.')
     upload=st.file_uploader('Upload researched competitor data',type='csv'); base=pd.read_csv(upload) if upload else DEFAULT.copy(); df=st.data_editor(base,num_rows='dynamic',use_container_width=True); st.download_button('Download example CSV',DEFAULT.to_csv(index=False),'competitors.csv')
     try:
-        out,load,var,scores,k=analyze(df); st.subheader('Derived strategic groups'); st.pyplot(plot(out,var)); st.dataframe(out); st.write('Silhouette scores',scores); st.write(f'Selected k={k}; variance explained: {sum(var):.1%}'); st.subheader('Axis loadings'); st.dataframe(load); st.write('Largest absolute loadings explain each axis. Signs show opposing directions. Clustering uses all standardized attributes.')
+        out,load,var,scores,k=analyze(df); st.subheader('Derived strategic groups'); st.pyplot(plot(out,var)); st.dataframe(out.round(4).replace(-0.0,0.0),hide_index=True); st.subheader('Silhouette scores'); st.dataframe(pd.DataFrame({'Number of groups':list(scores),'Silhouette score':[round(v,4) for v in scores.values()],'Selected':['Yes' if n==k else '' for n in scores]}),hide_index=True); st.write(f'Selected k={k}; variance explained: {sum(var):.1%}'); st.subheader('Axis loadings'); st.dataframe(load.round(4).replace(-0.0,0.0)); st.write('Largest absolute loadings explain each axis. Signs show opposing directions. Clustering uses all standardized attributes.')
     except Exception as e: st.error(str(e))
 if __name__=='__main__': main()
